@@ -87,13 +87,16 @@
           <h2 id="week-label">This Week</h2>
           <button id="week-next" class="icon-btn">→</button>
         </div>
-        <label class="sort-select-wrap">Show
-          <select id="plan-days-select">
-            <option value="7">7 days</option>
-            <option value="10">10 days</option>
-            <option value="14">14 days</option>
-          </select>
-        </label>
+        <div class="plan-range">
+          <label class="sort-select-wrap">From
+            <input type="date" id="plan-start-date" />
+          </label>
+          <label class="sort-select-wrap">To
+            <input type="date" id="plan-end-date" />
+          </label>
+          <button type="button" id="plan-this-week-btn" class="btn btn-ghost btn-small">This week</button>
+          <button type="button" id="plan-today-btn" class="btn btn-ghost btn-small">Today →</button>
+        </div>
         <div class="week-calories" id="week-calories"></div>
       </div>
       <div id="week-grid" class="week-grid"></div>
@@ -106,7 +109,7 @@
         <div class="panel-head-right">
           <label class="sort-select-wrap">Shopping for
             <select id="shopping-range-select">
-              <option value="1">This week</option>
+              <option value="1">Dates shown in Plan</option>
               <option value="2">Next 2 weeks</option>
               <option value="3">Next 3 weeks</option>
               <option value="4">Next 4 weeks</option>
@@ -155,6 +158,20 @@
           <button id="new-recipe-btn" class="btn btn-primary">+ New recipe</button>
         </div>
       </div>
+      <div class="recipe-filters">
+        <input type="search" id="recipe-search" placeholder="Search recipes…" autocomplete="off" />
+        <label class="sort-select-wrap">Cuisine / category
+          <select id="recipe-category-filter"><option value="">All</option></select>
+        </label>
+        <label class="sort-select-wrap">Group by
+          <select id="recipe-group-select">
+            <option value="none">Nothing</option>
+            <option value="category">Cuisine / category</option>
+            <option value="tag">Tag</option>
+          </select>
+        </label>
+      </div>
+      <div id="recipe-tag-chips" class="tag-chip-row"></div>
       <div id="recipe-list" class="card-grid"></div>
     </section>
 
@@ -283,6 +300,14 @@
       <label class="label-inline">Base servings
         <input type="number" id="recipe-servings" min="1" value="4" style="width:80px" />
       </label>
+      <label>Cuisine / category <span style="font-weight:400;color:var(--ink-soft)">(e.g. Mexican, Italian, Asian)</span>
+        <input type="text" id="recipe-category" list="recipe-category-datalist" placeholder="Pick or type your own" autocomplete="off" />
+        <datalist id="recipe-category-datalist"></datalist>
+      </label>
+      <label>Tags <span style="font-weight:400;color:var(--ink-soft)">(comma-separated, e.g. quick, high-protein, meal prep)</span>
+        <input type="text" id="recipe-tags" placeholder="quick, tiktok, one-pan" autocomplete="off" />
+      </label>
+      <div id="recipe-tag-suggest" class="tag-chip-row small"></div>
       <label class="checkbox-inline">
         <input type="checkbox" id="recipe-is-baking" />
         This is a baking recipe — show it on the Baking tab instead of Recipes
@@ -509,7 +534,7 @@ recipe importer. Output ONLY the formatted text — no commentary before or afte
 no markdown code fences.
 
 Format rules:
-- Section headers (TITLE, SERVINGS, INGREDIENTS, PANTRY ITEMS, INSTRUCTIONS) each go
+- Section headers (TITLE, SERVINGS, CUISINE, TAGS, INGREDIENTS, PANTRY ITEMS, INSTRUCTIONS) each go
   on their own independent line, in that order, spelled exactly as shown here — no
   colon, no punctuation, nothing else on that line. The content for that section
   starts on the line(s) immediately below the header, never on the same line as it.
@@ -551,6 +576,10 @@ Format rules:
   original wording (condense only if a step is unreasonably long).
 - SERVINGS is a single number. If the source gives a range (e.g. "4-6"), pick
   the lower number.
+- CUISINE is one or two words naming the cuisine or category (e.g. "Mexican",
+  "Italian", "Asian", "American", "Breakfast", "Dessert"). TAGS is one line of
+  3-5 short lowercase tags separated by commas (e.g. "quick, one-pan, high-protein").
+  Both go right after SERVINGS.
 
 After the INSTRUCTIONS section, research and append a full data block for EVERY
 distinct ingredient used above (skip only truly bare pantry staples like plain salt,
@@ -821,6 +850,43 @@ package_size_g: 2268"></textarea>
       <div class="modal-actions">
         <button type="button" id="shop-review-cancel" class="btn btn-ghost">Back</button>
         <button type="button" id="shop-review-confirm" class="btn btn-primary">Add to pantry</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add recipe to the plan -->
+  <div id="schedule-modal" class="modal hidden">
+    <div class="modal-head">
+      <h3>Add to plan</h3>
+      <button class="icon-btn modal-close" data-close="schedule-modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint" style="margin-top:0;"><strong id="schedule-recipe-name"></strong></p>
+      <div class="field-row">
+        <label>Date
+          <input type="date" id="schedule-date" />
+        </label>
+        <label>Meal
+          <select id="schedule-meal-type">
+            <option value="breakfast">Breakfast</option>
+            <option value="lunch">Lunch</option>
+            <option value="dinner" selected>Dinner</option>
+            <option value="snack">Snack</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label>Servings to cook (batch)
+          <input type="number" id="schedule-batch" min="1" value="4" />
+        </label>
+        <label>Servings eaten that day
+          <input type="number" id="schedule-eaten" min="0" value="4" />
+        </label>
+      </div>
+      <p class="hint">Cooking more than you eat leaves leftovers you can schedule on later days.</p>
+      <div class="modal-actions">
+        <button type="button" id="schedule-add-more-btn" class="btn btn-ghost">Add &amp; schedule another day</button>
+        <button type="button" id="schedule-save-btn" class="btn btn-primary">Add to plan</button>
       </div>
     </div>
   </div>
