@@ -2520,6 +2520,7 @@ function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage
     const cookBtnLabel = missing.length ? `⚠️ Missing ${missing.length} item${missing.length>1?'s':''}` : '🍳 Cook this';
     const isFav = !!state.favorites[id];
     return `<div class="recipe-card" data-id="${id}">
+      <button type="button" class="rc-plan-btn" data-id="${id}" aria-label="Add to plan" title="Add to plan">📅</button>
       <button type="button" class="rc-fav-btn${isFav?' active':''}" data-id="${id}" aria-label="Favorite" title="${isFav?'Remove from favorites':'Add to favorites'}">♥</button>
       ${cover}
       <h3>${escapeHtml(r.name)}</h3>
@@ -2528,7 +2529,6 @@ function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage
       <div class="rc-ingredients">${badges}</div>
       <div class="rc-cal">${cal>0? cal+' kcal / serving' : ''}</div>
       <button type="button" class="rc-overview-link" data-id="${id}">📄 Recipe overview</button>
-      <button type="button" class="btn btn-ghost rc-plan-btn" data-id="${id}">📅 Add to plan</button>
       <button type="button" class="btn ${cookBtnClass}" data-id="${id}">${cookBtnLabel}</button>
     </div>`;
   };
