@@ -307,10 +307,18 @@ function convertToAmericanUnitIfMetric(qty, unit){
   const picked = pickDisplayUnit(baseQty, category, category === 'weight' ? 'oz' : 'cup');
   return { qty: Math.round(picked.qty * 10) / 10, unit: picked.unit };
 }
+function parseTagList(raw){
+  const seen = new Set(), out = [];
+  String(raw||'').split(',').forEach(t => {
+    const tag = t.trim().replace(/^#/, '').toLowerCase();
+    if (tag && !seen.has(tag)){ seen.add(tag); out.push(tag); }
+  });
+  return out;
+}
 function parseRecipeImportText(text){
   const lines = text.split(/\r?\n/).map(l => l.trim());
-  const HEADERS = ['TITLE','SERVINGS','INGREDIENTS','PANTRY ITEMS','INSTRUCTIONS'];
-  const sections = { TITLE:[], SERVINGS:[], INGREDIENTS:[], 'PANTRY ITEMS':[], INSTRUCTIONS:[] };
+  const HEADERS = ['TITLE','SERVINGS','CUISINE','TAGS','INGREDIENTS','PANTRY ITEMS','INSTRUCTIONS'];
+  const sections = { TITLE:[], SERVINGS:[], CUISINE:[], TAGS:[], INGREDIENTS:[], 'PANTRY ITEMS':[], INSTRUCTIONS:[] };
   let current = null;
   // A recipe import can optionally have full "INGREDIENT" detail blocks (the same
   // format the detailed ingredient importer uses) appended after the recipe itself —
@@ -329,6 +337,8 @@ function parseRecipeImportText(text){
   }
 
   const name = sections.TITLE[0] || '';
+  const category = (sections.CUISINE[0] || '').trim();
+  const tags = parseTagList(sections.TAGS.join(','));
   const baseServings = Number((sections.SERVINGS[0]||'').replace(/[^\d.]/g,'')) || 1;
 
   const ingredientLines = [...sections.INGREDIENTS, ...sections['PANTRY ITEMS']]
@@ -344,7 +354,7 @@ function parseRecipeImportText(text){
 
   const ingredientDetails = detailLines.length ? parseIngredientImportText(detailLines.join('\n')) : [];
 
-  return { name, baseServings, ingredients, steps, ingredientDetails, hasAnyContent: !!(name || ingredients.length || steps.length) };
+  return { name, category, tags, baseServings, ingredients, steps, ingredientDetails, hasAnyContent: !!(name || ingredients.length || steps.length) };
 }
 
 /* ============================================================
@@ -678,7 +688,15 @@ function startOfWeek(d){
   return date;
 }
 function addDays(d, n){ const r = new Date(d); r.setDate(r.getDate()+n); return r; }
-function fmtDate(d){ return d.toISOString().slice(0,10); }
+function fmtDate(d){
+  // local calendar date (toISOString would shift the day for evening times west of UTC)
+  const y = d.getFullYear(), m = String(d.getMonth()+1).padStart(2,'0'), day = String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
+}
+function parseDateInput(s){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s||'');
+  return m ? new Date(Number(m[1]), Number(m[2])-1, Number(m[3])) : null;
+}
 function fmtDateLabel(d){ return d.toLocaleDateString(undefined,{month:'short', day:'numeric'}); }
 function weekDates(){ return Array.from({length: state.planDays}, (_,i)=> addDays(state.weekStart, i)); }
 // Returns the shopping list's active date range as an array of "YYYY-MM-DD" strings,
@@ -689,7 +707,8 @@ function shoppingListDates(){
   const rangeVal = document.getElementById('shopping-range-select').value || '1';
   if (rangeVal === 'all') return null;
   const weeks = Number(rangeVal) || 1;
-  return Array.from({length: weeks*7}, (_,i) => fmtDate(addDays(state.weekStart, i)));
+  if (weeks === 1) return weekDates().map(fmtDate); // exactly the dates shown in the Plan tab
+  return Array.from({length: Math.max(weeks*7, state.planDays)}, (_,i) => fmtDate(addDays(state.weekStart, i)));
 }
 function isSameDay(a,b){ return fmtDate(a)===fmtDate(b); }
 
@@ -825,8 +844,8 @@ function attachListeners(){
   }));
   state.unsubs.push(onSnapshot(doc(db,'users',state.uid,'settings','planView'), snap => {
     if (snap.exists() && snap.data().days){
-      state.planDays = Number(snap.data().days) || 7;
-      planDaysSelect.value = String(state.planDays);
+      state.planDays = Math.min(MAX_PLAN_DAYS, Number(snap.data().days) || 7);
+      syncPlanRangeInputs();
       renderWeekPlan();
     }
   }));
@@ -1320,19 +1339,52 @@ function blendBreakdownHtml(blendIng, neededQtyInOwnUnit){
 const weekLabel = document.getElementById('week-label');
 const weekGrid = document.getElementById('week-grid');
 const weekCaloriesEl = document.getElementById('week-calories');
-const planDaysSelect = document.getElementById('plan-days-select');
-
+const planStartInput = document.getElementById('plan-start-date');
+const planEndInput = document.getElementById('plan-end-date');
+const MAX_PLAN_DAYS = 90;
+function syncPlanRangeInputs(){
+  planStartInput.value = fmtDate(state.weekStart);
+  planEndInput.value = fmtDate(addDays(state.weekStart, state.planDays - 1));
+}
+function applyPlanRange(start, days, persist){
+  state.weekStart = start;
+  state.planDays = Math.min(MAX_PLAN_DAYS, Math.max(1, Math.round(days)));
+  syncPlanRangeInputs();
+  renderWeekPlan(); renderShoppingList();
+  if (persist){
+    setDoc(doc(db,'users',state.uid,'settings','planView'), { days: state.planDays })
+      .catch(err => console.error('Saving plan range failed:', err));
+  }
+}
+syncPlanRangeInputs();
 document.getElementById('week-prev').addEventListener('click', ()=>{
-  state.weekStart = addDays(state.weekStart, -state.planDays); renderWeekPlan(); renderShoppingList();
+  applyPlanRange(addDays(state.weekStart, -state.planDays), state.planDays, false);
 });
 document.getElementById('week-next').addEventListener('click', ()=>{
-  state.weekStart = addDays(state.weekStart, state.planDays); renderWeekPlan(); renderShoppingList();
+  applyPlanRange(addDays(state.weekStart, state.planDays), state.planDays, false);
 });
-planDaysSelect.addEventListener('change', async ()=>{
-  state.planDays = Number(planDaysSelect.value) || 7;
-  renderWeekPlan();
-  try{ await setDoc(doc(db,'users',state.uid,'settings','planView'), { days: state.planDays }); }
-  catch(err){ console.error('Saving plan-days setting failed:', err); }
+function onPlanRangeInputChange(){
+  const start = parseDateInput(planStartInput.value);
+  let end = parseDateInput(planEndInput.value);
+  if (!start){ syncPlanRangeInputs(); return; }
+  if (!end || end < start) end = start;
+  const days = Math.round((end - start) / 86400000) + 1;
+  if (days > MAX_PLAN_DAYS) toast(`Plan view is limited to ${MAX_PLAN_DAYS} days at a time`);
+  applyPlanRange(start, days, true);
+}
+planStartInput.addEventListener('change', ()=>{
+  // changing only the start keeps the same number of days (shifts the whole window)
+  const start = parseDateInput(planStartInput.value);
+  if (!start){ syncPlanRangeInputs(); return; }
+  const end = parseDateInput(planEndInput.value);
+  if (end && end >= start) onPlanRangeInputChange();
+  else applyPlanRange(start, state.planDays, true);
+});
+planEndInput.addEventListener('change', onPlanRangeInputChange);
+document.getElementById('plan-this-week-btn').addEventListener('click', ()=> applyPlanRange(startOfWeek(new Date()), 7, true));
+document.getElementById('plan-today-btn').addEventListener('click', ()=>{
+  const t = new Date(); t.setHours(0,0,0,0);
+  applyPlanRange(t, state.planDays, false);
 });
 
 const MEAL_TYPE_SORT_ORDER = { breakfast: 0, lunch: 1, dinner: 2, snack: 3 };
@@ -2015,7 +2067,7 @@ function renderShoppingList(){
   const subEl = document.getElementById('shopping-range-sub');
   if (subEl){
     const rangeText = rangeVal === 'all' ? 'every meal you\'ve planned, any date'
-      : rangeVal === '1' ? 'the week shown in Week Plan'
+      : rangeVal === '1' ? 'the dates shown in the Plan tab'
       : `the next ${rangeVal} weeks, starting from the week shown in Week Plan`;
     subEl.textContent = `For ${rangeText} — pantry items already subtracted.`;
   }
@@ -2421,11 +2473,23 @@ function missingIngredientsForRecipe(r, servingsOverride){
   return missing;
 }
 
-function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage){
+function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage, opts){
+  opts = opts || {};
   const container = document.getElementById(containerId);
   let entries = Object.entries(state.recipes).filter(([, r]) => filterFn(r));
   if (entries.length===0){
     container.innerHTML = `<p class="shop-empty">${emptyMessage}</p>`;
+    return;
+  }
+  const totalBeforeFilters = entries.length;
+  if (opts.search){
+    const q = opts.search.toLowerCase();
+    entries = entries.filter(([, r]) => (r.name||'').toLowerCase().includes(q) || recipeTags(r).some(t => t.includes(q)) || (r.category||'').toLowerCase().includes(q));
+  }
+  if (opts.category) entries = entries.filter(([, r]) => recipeCategory(r) === opts.category);
+  if (opts.tags && opts.tags.size) entries = entries.filter(([, r]) => { const t = recipeTags(r); return Array.from(opts.tags).every(x => t.includes(x)); });
+  if (entries.length === 0){
+    container.innerHTML = `<p class="shop-empty">No recipes match those filters (${totalBeforeFilters} total).</p>`;
     return;
   }
 
@@ -2444,7 +2508,7 @@ function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage
     }
   });
 
-  container.innerHTML = entries.map(([id, r]) => {
+  const cardHtml = ([id, r]) => {
     const badges = (r.ingredients||[]).slice(0,8).map(ri => {
       const ing = state.ingredients[ri.ingredientId];
       return `<span class="ing-badge" title="${ing?escapeHtml(ing.name):''}">${ingredientIconHtml(ing)}</span>`;
@@ -2460,12 +2524,38 @@ function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage
       ${cover}
       <h3>${escapeHtml(r.name)}</h3>
       <div class="rc-servings">makes ${r.baseServings} servings</div>
+      ${(recipeCategory(r) || recipeTags(r).length) ? `<div class="rc-tags">${recipeCategory(r) ? `<span class="rc-chip cat">${escapeHtml(recipeCategory(r))}</span>` : ''}${recipeTags(r).map(t=>`<span class="rc-chip">#${escapeHtml(t)}</span>`).join('')}</div>` : ''}
       <div class="rc-ingredients">${badges}</div>
       <div class="rc-cal">${cal>0? cal+' kcal / serving' : ''}</div>
       <button type="button" class="rc-overview-link" data-id="${id}">📄 Recipe overview</button>
+      <button type="button" class="btn btn-ghost rc-plan-btn" data-id="${id}">📅 Add to plan</button>
       <button type="button" class="btn ${cookBtnClass}" data-id="${id}">${cookBtnLabel}</button>
     </div>`;
-  }).join('');
+  };
+  if (opts.groupBy === 'category' || opts.groupBy === 'tag'){
+    const groups = {};
+    entries.forEach(entry => {
+      const r = entry[1];
+      const keys = opts.groupBy === 'category'
+        ? [recipeCategory(r) || 'Uncategorized']
+        : (recipeTags(r).length ? recipeTags(r) : ['No tags']);
+      keys.forEach(k => (groups[k] = groups[k] || []).push(entry));
+    });
+    const lastKeys = ['Uncategorized','No tags'];
+    const keys = Object.keys(groups).sort((x,y)=>{
+      const lx = lastKeys.includes(x), ly = lastKeys.includes(y);
+      if (lx !== ly) return lx ? 1 : -1;
+      return x.localeCompare(y);
+    });
+    container.innerHTML = keys.map(k =>
+      `<h3 class="recipe-group-title">${escapeHtml(opts.groupBy==='tag' && !lastKeys.includes(k) ? '#'+k : k)} <span>${groups[k].length}</span></h3>${groups[k].map(cardHtml).join('')}`
+    ).join('');
+  } else {
+    container.innerHTML = entries.map(cardHtml).join('');
+  }
+  container.querySelectorAll('.rc-plan-btn').forEach(btn=>{
+    btn.addEventListener('click', (e)=>{ e.stopPropagation(); openScheduleModal(btn.dataset.id); });
+  });
   container.querySelectorAll('.recipe-card').forEach(card=>{
     card.addEventListener('click', ()=> openRecipeModal(card.dataset.id));
   });
@@ -2508,12 +2598,121 @@ function renderRecipeCardsInto(containerId, sortSelectId, filterFn, emptyMessage
     });
   });
 }
+function recipeCategory(r){ return (r.category||'').trim(); }
+function recipeTags(r){ return Array.isArray(r.tags) ? r.tags : []; }
+const recipeTagFilter = new Set();
+let recipeGroupBy = 'none';
+try { recipeGroupBy = localStorage.getItem('recipeme.recipeGroupBy') || 'none'; } catch(e){}
+document.getElementById('recipe-group-select').value = recipeGroupBy;
+
+function allRecipeCategories(){
+  return Array.from(new Set(Object.values(state.recipes).map(recipeCategory).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
+}
+function allRecipeTags(){
+  const counts = {};
+  Object.values(state.recipes).forEach(r => recipeTags(r).forEach(t => counts[t] = (counts[t]||0) + 1));
+  return Object.entries(counts).sort((a,b)=> b[1]-a[1] || a[0].localeCompare(b[0])).map(([t])=>t);
+}
+function refreshRecipeFilterControls(){
+  const sel = document.getElementById('recipe-category-filter');
+  const prev = sel.value;
+  const cats = allRecipeCategories();
+  sel.innerHTML = '<option value="">All</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  sel.value = cats.includes(prev) ? prev : '';
+  const tags = allRecipeTags();
+  Array.from(recipeTagFilter).forEach(t => { if (!tags.includes(t)) recipeTagFilter.delete(t); });
+  document.getElementById('recipe-tag-chips').innerHTML = tags.map(t =>
+    `<button type="button" class="tag-chip${recipeTagFilter.has(t)?' active':''}" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join('');
+  document.getElementById('recipe-category-datalist').innerHTML = cats.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+}
+function renderRecipeTagSuggestions(){
+  const box = document.getElementById('recipe-tag-suggest');
+  const current = new Set(parseTagList(document.getElementById('recipe-tags').value));
+  const sugg = allRecipeTags().filter(t => !current.has(t)).slice(0, 14);
+  box.innerHTML = sugg.length ? '<span class="tag-suggest-label">Your tags:</span>' + sugg.map(t => `<button type="button" class="tag-chip small" data-tag="${escapeHtml(t)}">+ ${escapeHtml(t)}</button>`).join('') : '';
+}
 function renderRecipes(){
+  refreshRecipeFilterControls();
   renderRecipeCardsInto('recipe-list', 'recipe-sort-select', r => !r.isBaking,
-    'No recipes yet. Click "+ New recipe" to add your first one.');
+    'No recipes yet. Click "+ New recipe" to add your first one.', {
+      search: document.getElementById('recipe-search').value.trim(),
+      category: document.getElementById('recipe-category-filter').value,
+      tags: recipeTagFilter,
+      groupBy: document.getElementById('recipe-group-select').value
+    });
   renderRecipeCardsInto('baking-list', 'baking-sort-select', r => !!r.isBaking,
     'No baking recipes yet. Click "+ New baking recipe" to add your first one.');
 }
+document.getElementById('recipe-search').addEventListener('input', renderRecipes);
+document.getElementById('recipe-category-filter').addEventListener('change', renderRecipes);
+document.getElementById('recipe-group-select').addEventListener('change', (e)=>{
+  try { localStorage.setItem('recipeme.recipeGroupBy', e.target.value); } catch(err){}
+  renderRecipes();
+});
+document.getElementById('recipe-tag-chips').addEventListener('click', (e)=>{
+  const btn = e.target.closest('.tag-chip'); if (!btn) return;
+  const t = btn.dataset.tag;
+  if (recipeTagFilter.has(t)) recipeTagFilter.delete(t); else recipeTagFilter.add(t);
+  renderRecipes();
+});
+document.getElementById('recipe-tag-suggest').addEventListener('click', (e)=>{
+  const btn = e.target.closest('.tag-chip'); if (!btn) return;
+  const input = document.getElementById('recipe-tags');
+  const tags = parseTagList(input.value); tags.push(btn.dataset.tag);
+  input.value = parseTagList(tags.join(',')).join(', ');
+  renderRecipeTagSuggestions();
+});
+document.getElementById('recipe-tags').addEventListener('input', renderRecipeTagSuggestions);
+
+/* ---- Add a recipe to the plan straight from the Recipes tab ---- */
+let scheduleRecipeId = null;
+function openScheduleModal(recipeId){
+  const r = state.recipes[recipeId]; if (!r) return;
+  scheduleRecipeId = recipeId;
+  document.getElementById('schedule-recipe-name').textContent = r.name;
+  const today = new Date(); today.setHours(0,0,0,0);
+  const inRange = weekDates().some(d => isSameDay(d, today));
+  document.getElementById('schedule-date').value = fmtDate(inRange ? today : state.weekStart);
+  document.getElementById('schedule-meal-type').value = 'dinner';
+  document.getElementById('schedule-batch').value = r.baseServings || 4;
+  document.getElementById('schedule-eaten').value = r.baseServings || 4;
+  openModal('schedule-modal');
+}
+document.getElementById('schedule-batch').addEventListener('input', (e)=>{
+  document.getElementById('schedule-eaten').value = e.target.value; // default: eat the whole batch that day
+});
+async function saveScheduledRecipe(){
+  const r = state.recipes[scheduleRecipeId]; if (!r) return false;
+  const dateStr = document.getElementById('schedule-date').value;
+  if (!parseDateInput(dateStr)){ toast('Pick a date'); return false; }
+  const mealType = document.getElementById('schedule-meal-type').value || 'dinner';
+  const batch = Number(document.getElementById('schedule-batch').value) || 0;
+  if (batch <= 0){ toast('Enter how many servings to cook'); return false; }
+  const sameTypeCount = mealsForDate(dateStr).filter(m => m.mealType === mealType).length;
+  await addDoc(col('mealPlan'), {
+    date: dateStr, type: 'cook', mealType, recipeId: scheduleRecipeId,
+    batchServings: batch,
+    eatenServings: Number(document.getElementById('schedule-eaten').value) || 0,
+    order: defaultMealOrder(mealType, sameTypeCount),
+    createdAt: serverTimestamp()
+  });
+  const d = parseDateInput(dateStr);
+  const inView = weekDates().some(x => isSameDay(x, d));
+  toast(`Added to ${d.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric'})}` + (inView ? '' : ' — outside the dates shown in the Plan tab'));
+  return true;
+}
+document.getElementById('schedule-save-btn').addEventListener('click', async ()=>{
+  try{ if (await saveScheduledRecipe()) closeModals(); }
+  catch(err){ console.error('Scheduling failed:', err); toast("Couldn't add it — see console for details"); }
+});
+document.getElementById('schedule-add-more-btn').addEventListener('click', async ()=>{
+  try{
+    if (await saveScheduledRecipe()){
+      const input = document.getElementById('schedule-date');
+      input.value = fmtDate(addDays(parseDateInput(input.value), 1)); // roll to the next day
+    }
+  } catch(err){ console.error('Scheduling failed:', err); toast("Couldn't add it — see console for details"); }
+});
 document.getElementById('recipe-sort-select').addEventListener('change', renderRecipes);
 document.getElementById('baking-sort-select').addEventListener('change', renderRecipes);
 document.getElementById('shopping-sort-select').addEventListener('change', renderShoppingList);
@@ -2677,7 +2876,7 @@ document.getElementById('import-preview-btn').addEventListener('click', ()=>{
     const common = (existingId || detailedMatch) ? null : lookupCommonIngredient(ing.name);
     return { ...ing, existingId, common, detailedMatch };
   });
-  state.editing.pendingImport = { name: parsed.name, baseServings: parsed.baseServings, steps: parsed.steps, resolved };
+  state.editing.pendingImport = { name: parsed.name, category: parsed.category, tags: parsed.tags, baseServings: parsed.baseServings, steps: parsed.steps, resolved };
 
   document.getElementById('import-preview-title').textContent = parsed.name || '(no title found)';
   const newCount = resolved.filter(r => !r.existingId).length;
@@ -2874,6 +3073,8 @@ document.getElementById('import-confirm-btn').addEventListener('click', async ()
     const recipeData = {
       name: pending.name || 'Imported recipe',
       baseServings: pending.baseServings || 1,
+      category: pending.category || '',
+      tags: pending.tags || [],
       ingredients: recipeIngredients,
       steps: pending.steps.map(text => ({ text, photo: null })),
       coverPhoto: state.editing.pendingImportCover || null,
@@ -3345,6 +3546,9 @@ function openRecipeModal(recipeId, opts){
   document.getElementById('recipe-name').value = r.name || '';
   document.getElementById('recipe-servings').value = r.baseServings || 4;
   document.getElementById('recipe-is-baking').checked = !!r.isBaking;
+  document.getElementById('recipe-category').value = r.category || '';
+  document.getElementById('recipe-tags').value = (r.tags||[]).join(', ');
+  renderRecipeTagSuggestions();
 
   state.editing.recipeCover = r.coverPhoto || null;
   recipeCoverInput.value = '';
@@ -3804,7 +4008,9 @@ document.getElementById('save-recipe-btn').addEventListener('click', async ()=>{
   const data = {
     name, baseServings, ingredients, steps,
     coverPhoto: state.editing.recipeCover || null,
-    isBaking: document.getElementById('recipe-is-baking').checked
+    isBaking: document.getElementById('recipe-is-baking').checked,
+    category: document.getElementById('recipe-category').value.trim(),
+    tags: parseTagList(document.getElementById('recipe-tags').value)
   };
 
   const btn = document.getElementById('save-recipe-btn');
