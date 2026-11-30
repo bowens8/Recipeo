@@ -271,6 +271,20 @@ it saves you typing:
 Both features use the same built-in list — if you paste "bell pepper, cheddar cheese,
 lemon" you'll get all three fully filled in immediately.
 
+## Organizing and scheduling recipes
+
+- **Cuisine / category and tags.** In the recipe editor, set a *Cuisine / category* (Mexican,
+  Italian…) and any *tags* (quick, high-protein, tiktok…). On the Recipes tab you can search,
+  filter by category, click tag chips to filter (multiple tags = recipes that have all of them),
+  and **Group by** cuisine/category or tag. Recipes are shared across accounts, so categories and
+  tags are too. Recipe-import text can include optional `CUISINE` and `TAGS` sections (the
+  import prompt now asks for them).
+- **Add to plan.** Every recipe card has **📅 Add to plan** — pick a date, meal, and servings to
+  cook/eat; "Add & schedule another day" keeps the window open and rolls to the next day.
+- **Any date range in the Plan tab.** Use the From / To date boxes to show any window from 1 to
+  90 days; ← / → step by that many days, and the buttons jump to This week or start at Today.
+  "Dates shown in Plan" in the shopping list's range menu follows whatever window you choose.
+
 ## Shopping list: "Show all ingredients"
 
 The **👁 Show all ingredients** button on the Shopping List tab reveals every ingredient the
